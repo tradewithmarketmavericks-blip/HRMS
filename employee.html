@@ -389,7 +389,7 @@ async function loadMyData(){
 }
 async function loadHolidays(){const {data}=await sb.from('holidays').select('*').order('date');holidays=data||[];}
 async function loadCompanyOffs(){const {data}=await sb.from('company_offs').select('*').order('date');companyOffs=data||[];}
-async function loadAllEmp(){const {data}=await sb.from('employees').select('id,first_name,last_name,email,phone,department,designation,avatar_color,status,manager_id,is_manager').neq('status','inactive').neq('status','terminated');allEmployees=data||[];}
+async function loadAllEmp(){const {data}=await sb.from('employee_directory').select('*').neq('status','inactive').neq('status','terminated');allEmployees=data||[];}
 
 function nav(pg){
   document.querySelectorAll('.ni[data-pg]').forEach(el=>el.classList.toggle('on',el.dataset.pg===pg));
@@ -435,7 +435,7 @@ async function renderDashboard(){
   </div>
   <div class="sg">
     <div class="sc g"><div class="sl">Attendance</div><div class="sv">${attPct}%</div><div class="ss">${effectiveDays}/${workingDays} working days</div><div class="si"><i class="fas fa-calendar-check"></i></div></div>
-    <div class="sc b"><div class="sl">CL Balance</div><div class="sv">${clBal?(clBal.total_days-clBal.used_days):'—'}</div><div class="ss">Casual days left</div><div class="si"><i class="fas fa-umbrella-beach"></i></div></div>
+    <div class="sc b"><div class="sl">CL Balance</div><div class="sv">${clBal?(polTotal(clBal)-clBal.used_days):'—'}</div><div class="ss">Casual days left</div><div class="si"><i class="fas fa-umbrella-beach"></i></div></div>
     <div class="sc a"><div class="sl">Pending</div><div class="sv">${pending}</div><div class="ss">Awaiting approval</div><div class="si"><i class="fas fa-hourglass-half"></i></div></div>
     <div class="sc r"><div class="sl">WFH Days</div><div class="sv">${wfh}</div><div class="ss">This month</div><div class="si"><i class="fas fa-house-laptop"></i></div></div>
   </div>
@@ -452,9 +452,9 @@ async function renderDashboard(){
       </div>
       <div class="card"><div class="ch"><span class="ctitle">Leave Balances</span></div><div class="ct2">
         ${myBalances.filter(b=>b.leave_type!=='LOP').length?myBalances.filter(b=>b.leave_type!=='LOP').map(b=>{
-          const used=b.used_days||0,total=b.total_days||0;
+          const used=b.used_days||0,total=polTotal(b);
           const pct=total>0?Math.round((used/total)*100):0;
-          return `<div class="lb"><div class="lbh"><strong>${b.leave_type}</strong><span>${total-used}/${total} left</span></div><div class="prog"><div class="pb" style="width:${Math.max(1,pct)}%;background:var(--p)"></div></div></div>`;
+          return `<div class="lb"><div class="lbh"><strong>${b.leave_type}</strong><span>${total-used}/${total} left</span></div><div class="prog"><div class="pb" style="width:${Math.max(1,pct)}%;background:var(--p)"></div></div>${polHint(b)}</div>`;
         }).join(''):'<div class="empty">No leave balance. Contact admin.</div>'}
       </div></div>
     </div>
@@ -487,7 +487,7 @@ async function clockAction(btnId,dotId,txtId){
 
   // Check if today is employee's weekly off or a company off
   const isWeeklyOff=me.weekly_off_day!==undefined&&me.weekly_off_day!==null&&todayDow===me.weekly_off_day;
-  const todayHoliday=holidays.find(h=>h.date===today);
+  const todayHoliday=holidays.find(h=>h.date===today&&polDayOff(h));
   const compOff=companyOffs.find(c=>c.date===today);
   const isSpecialDay=isWeeklyOff||todayHoliday||compOff;
   const specialDayName=isWeeklyOff?'your weekly off day':todayHoliday?todayHoliday.name:compOff?.name;
@@ -495,7 +495,7 @@ async function clockAction(btnId,dotId,txtId){
   if(!clockedIn){
     // Check if employee has approved leave today
     const onLeave=myLeaves.find(l=>{
-      if(l.status!=='approved')return false;
+      if(l.status!=='approved'||l.leave_type==='Work From Home'||Number(l.days)===0.5)return false;
       return today>=l.from_date&&today<=l.to_date;
     });
     if(onLeave){
@@ -640,8 +640,8 @@ async function renderLeaves(){
   <div class="g2">
     <div class="card"><div class="ch"><span class="ctitle">Leave Balance</span></div><div class="ct2">
       ${myBalances.filter(b=>b.leave_type!=='LOP').length?myBalances.filter(b=>b.leave_type!=='LOP').map(b=>{
-        const used=b.used_days||0,total=b.total_days||0;
-        return `<div class="lb"><div class="lbh"><strong>${b.leave_type}</strong><span style="color:${total>0&&(total-used)<=1?'var(--er)':'var(--tm)'}">${total-used}/${total} remaining</span></div><div class="prog"><div class="pb" style="width:${total>0?Math.max(1,Math.round((used/total)*100)):0}%;background:var(--p)"></div></div></div>`;
+        const used=b.used_days||0,total=polTotal(b);
+        return `<div class="lb"><div class="lbh"><strong>${b.leave_type}</strong><span style="color:${total>0&&(total-used)<=1?'var(--er)':'var(--tm)'}">${total-used}/${total} remaining</span></div><div class="prog"><div class="pb" style="width:${total>0?Math.max(1,Math.round((used/total)*100)):0}%;background:var(--p)"></div></div>${polHint(b)}</div>`;
       }).join(''):'<div class="empty">No leave balance data. Contact admin.</div>'}
       <div style="margin-top:12px;padding:10px;background:var(--erl);border-radius:7px;font-size:12px;color:#991B1B"><i class="fas fa-triangle-exclamation"></i> If leave balance exhausts, additional absences will be treated as <strong>Loss of Pay (LOP)</strong> and deducted from your salary.</div>
     </div></div>
@@ -717,8 +717,7 @@ async function renderPayslip(){
   const {data:payrollList}=await sb.from('payroll').select('*').eq('employee_id',me.id).order('year',{ascending:false}).order('month',{ascending:false}).limit(12);
   const sal=me.gross_salary||0;
   // Calculate LOP for current month
-  const lopBal=myBalances.find(b=>b.leave_type==='LOP');
-  const lopDays=lopBal?.used_days||0;
+  const lopDays=window.polMyLop=await polLopOne(now.getFullYear(),now.getMonth()+1,me.id);
   const workingDays=26;
   const perDaySalary=Math.round(sal/workingDays);
   const lopDeduction=lopDays*perDaySalary;
@@ -777,7 +776,7 @@ async function renderPayslip(){
     ${payrollList.map(p=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--bd)">
       <div style="font-weight:600">${new Date(p.year,p.month-1).toLocaleString('default',{month:'long'})} ${p.year}</div>
       <div class="flex gap2"><span class="bx ${p.status==='paid'?'ok':p.status==='processed'?'bl':'wa'}">${p.status}</span>
-      <span style="font-weight:700;color:var(--ok)">₹${((p.gross_salary||0)-(p.lop_deduction||0)).toLocaleString('en-IN')}</span></div>
+      <span style="font-weight:700;color:var(--ok)">₹${((p.net_pay??p.gross_salary??0)).toLocaleString('en-IN')}</span></div>
     </div>`).join('')}
   </div></div>`:''}`;
 }
@@ -963,7 +962,7 @@ async function renderMyTeam(){
       return `<div class="ri"><div class="flex gap2">
         <div class="av32" style="background:${emp?.avatar_color||'#4F46E5'}">${ini(emp?.first_name,emp?.last_name)}</div>
         <div><div style="font-weight:600">${emp?.first_name} ${emp?.last_name}</div>
-        <div style="font-size:12px;color:var(--tm)">${l.leave_type} · ${l.days} day(s) · ${fd(l.from_date)}${l.reason?' · '+l.reason:''}</div></div>
+        <div style="font-size:12px;color:var(--tm)">${l.leave_type} · ${l.days} day(s) · ${fd(l.from_date)}${l.reason?' · '+l.reason:''}</div>${polNote(l)}</div>
       </div>
       <div class="flex gap2">
         <button class="btn bg2 bsm" onclick="mgrActLeave('${l.id}','approved','${l.employee_id}','${l.leave_type}',${l.days},false)" title="Approve (deduct balance)"><i class="fas fa-check"></i> Approve</button>
@@ -1025,7 +1024,7 @@ async function viewTeamMember(empId){
       <div style="font-size:12px;color:var(--tm);margin-top:4px"><i class="fas fa-phone"></i> ${emp.phone||'—'} &nbsp;<i class="fas fa-envelope"></i> ${emp.email}</div></div>
     </div>
     <div style="font-size:12px;font-weight:700;color:var(--tm);text-transform:uppercase;margin-bottom:6px">Leave Balances</div>
-    ${bals.filter(b=>b.leave_type!=='LOP').map(b=>`<div class="lb"><div class="lbh"><strong>${b.leave_type}</strong><span>${(b.total_days||0)-(b.used_days||0)}/${b.total_days||0}</span></div><div class="prog"><div class="pb" style="width:${b.total_days>0?Math.round(((b.used_days||0)/b.total_days)*100):0}%;background:var(--p)"></div></div></div>`).join('')}
+    ${bals.filter(b=>b.leave_type!=='LOP').map(b=>`<div class="lb"><div class="lbh"><strong>${b.leave_type}</strong><span>${(polTotal(b))-(b.used_days||0)}/${polTotal(b)}</span></div><div class="prog"><div class="pb" style="width:${b.total_days>0?Math.round(((b.used_days||0)/b.total_days)*100):0}%;background:var(--p)"></div></div>${polHint(b)}</div>`).join('')}
     <div style="font-size:12px;font-weight:700;color:var(--tm);text-transform:uppercase;margin:12px 0 6px">Recent Attendance</div>
     <div class="tw"><table><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Hours</th><th>Status</th></tr></thead>
     <tbody>${att.length?att.map(a=>`<tr><td>${fd(a.date)}</td><td>${a.check_in?new Date(a.check_in).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'-'}</td><td>${a.check_out?new Date(a.check_out).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'-'}</td><td>${a.hours_worked||'-'}h</td><td><span class="bx ${a.attendance_status==='half'?'wa':'ok'}">${a.attendance_status||'full'}</span></td></tr>`).join(''):'<tr><td colspan="5" class="empty">No records</td></tr>'}</tbody></table></div>
@@ -1062,8 +1061,8 @@ async function renderProfile(){
       </div>
       <div class="card"><div class="ch"><span class="ctitle">My Leave Summary</span></div><div class="ct2">
         ${myBalances.length?myBalances.map(b=>{
-          const used=b.used_days||0,total=b.total_days||0;
-          return `<div class="lb"><div class="lbh"><strong>${b.leave_type}</strong><span style="color:${total-used<2?'var(--er)':'var(--tm)'}">${total-used}/${total}</span></div><div class="prog"><div class="pb" style="width:${total>0?Math.max(1,Math.round((used/total)*100)):1}%;background:var(--p)"></div></div></div>`;
+          const used=b.used_days||0,total=polTotal(b);
+          return `<div class="lb"><div class="lbh"><strong>${b.leave_type}</strong><span style="color:${total-used<2?'var(--er)':'var(--tm)'}">${total-used}/${total}</span></div><div class="prog"><div class="pb" style="width:${total>0?Math.max(1,Math.round((used/total)*100)):1}%;background:var(--p)"></div></div>${polHint(b)}</div>`;
         }).join(''):'<div style="font-size:13px;color:var(--tl)">No balance data.</div>'}
       </div></div>
     </div>
@@ -1172,8 +1171,7 @@ async function submitRegularisation(){
 function printEmpPayslip(){
   const now=new Date();
   const sal=me.gross_salary||0;
-  const lopBal=myBalances.find(b=>b.leave_type==='LOP');
-  const lopDays=lopBal?.used_days||0;
+  const lopDays=window.polMyLop||0;
   const perDay=Math.round(sal/26);
   const lopDed=lopDays*perDay;
   const net=sal-lopDed;
@@ -1323,7 +1321,7 @@ async function renderMyDocuments(){
 // ─── HELPERS ───
 function buildCal(){
   const now=new Date();const year=now.getFullYear(),month=now.getMonth();
-  const hDates=holidays.filter(h=>{const d=new Date(h.date+'T00:00:00');return d.getFullYear()===year&&d.getMonth()===month;}).map(h=>new Date(h.date+'T00:00:00').getDate());
+  const hDates=holidays.filter(h=>{const d=new Date(h.date+'T00:00:00');return d.getFullYear()===year&&d.getMonth()===month&&polDayOff(h);}).map(h=>new Date(h.date+'T00:00:00').getDate());
   const lDates=myLeaves.filter(l=>l.status==='approved').flatMap(l=>{
     const dates=[];let d=new Date(l.from_date+'T00:00:00');const end=new Date(l.to_date+'T00:00:00');
     while(d<=end){if(d.getFullYear()===year&&d.getMonth()===month)dates.push(d.getDate());d=new Date(d.getTime()+86400000);}
@@ -1383,5 +1381,5 @@ window.addEventListener('resize',setAppHeight);
 window.addEventListener('orientationchange',function(){setTimeout(setAppHeight,100);});
 setAppHeight();
 </script>
-</body>
+<script src="policy.js"></script></body>
 </html>

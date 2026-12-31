@@ -705,7 +705,7 @@ async function viewEmp(id){
       ${[['Code',e.employee_code],['Email',e.email],['Phone',e.phone||'-'],['Joined',e.date_of_joining?fd(e.date_of_joining):'-'],['Gross Salary','₹'+(e.gross_salary||0).toLocaleString('en-IN')],['Role',e.role]].map(([k,v2])=>`<div><div style="font-size:11px;color:var(--tm);text-transform:uppercase;font-weight:700;margin-bottom:2px">${k}</div><div style="font-weight:600">${v2}</div></div>`).join('')}
     </div>
     ${bal&&bal.length?`<div style="font-size:13px;font-weight:700;margin-bottom:8px">Leave Balances</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${bal.map(b=>`<div style="background:var(--bg);border-radius:7px;padding:8px 12px;text-align:center"><div style="font-size:11px;color:var(--tm)">${b.leave_type}</div><div style="font-weight:700;color:var(--p)">${(b.total_days||0)-(b.used_days||0)} left</div></div>`).join('')}</div>`:''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${bal.map(b=>`<div style="background:var(--bg);border-radius:7px;padding:8px 12px;text-align:center"><div style="font-size:11px;color:var(--tm)">${b.leave_type}</div><div style="font-weight:700;color:var(--p)">${(polTotal(b))-(b.used_days||0)} left</div></div>`).join('')}</div>`:''}
     ${att&&att.length?`<div style="font-size:13px;font-weight:700;margin-bottom:8px">Recent Attendance</div>
     <div class="tw"><table><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Type</th><th>Status</th></tr></thead><tbody>
     ${att.map(a=>`<tr><td>${fd(a.date)}</td><td>${a.check_in?new Date(a.check_in).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'-'}</td><td>${a.check_out?new Date(a.check_out).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'-'}</td><td><span class="bx ${a.type==='WFH'?'bl':'ok'}">${a.type}</span></td><td><span class="bx ${a.status==='present'?'ok':'er'}">${a.status}</span></td></tr>`).join('')}
@@ -773,8 +773,8 @@ async function saveAttendance(){
   if(!empId||!date){toast('Select employee and date','wa');return;}
   setBtnLoad('save-att-btn',true,'Saving…');
   const ci=v('a-ci'),co=v('a-co');
-  const ciTs=ci?`${date}T${ci}:00`:null;
-  const coTs=co?`${date}T${co}:00`:null;
+  const ciTs=ci?`${date}T${ci}:00+05:30`:null;
+  const coTs=co?`${date}T${co}:00+05:30`:null;
   const hours=ci&&co?Math.round((new Date(coTs)-new Date(ciTs))/3600000*10)/10:null;
   const {error}=await sb.from('attendance').upsert({employee_id:empId,date,type:v('a-tp'),status:v('a-st'),check_in:ciTs,check_out:coTs,hours_worked:hours},{onConflict:'employee_id,date'});
   if(error){toast('Error: '+error.message,'er');setBtnLoad('save-att-btn',false,'Save');return;}
@@ -828,7 +828,7 @@ async function renderLeaves(){
     <div><div style="font-weight:600">${emp.first_name||'Unknown'} ${emp.last_name||''}</div><div style="font-size:11px;color:var(--tm)">${emp.employee_code||''}</div></div></div></td>
     <td><span class="bx ${l.leave_type==='LOP'?'er':'bl'}">${l.leave_type}</span></td>
     <td>${fd(l.from_date)}</td><td>${fd(l.to_date)}</td><td>${l.days}</td>
-    <td style="max-width:140px;font-size:12px;color:var(--tm)">${l.reason||'-'}</td>
+    <td style="max-width:140px;font-size:12px;color:var(--tm)">${l.reason||'-'}${polNote(l)}</td>
     <td><span class="bx ${l.status==='approved'?'ok':l.status==='pending'?'wa':'er'}" id="ls-${l.id}">${l.status}</span></td>
     <td id="la-${l.id}">${l.status==='pending'?`<div class="flex gap2">
       <button class="btn bg2 bsm bic" onclick="actLeave('${l.id}','approved','${l.employee_id}','${l.leave_type}',${l.days},false)" title="Approve (deduct balance)"><i class="fas fa-check"></i></button>
@@ -937,7 +937,7 @@ async function renderPayroll(){
   const curMonth=now.getMonth()+1;
   const curYear=now.getFullYear();
   const [{data:lopData},{data:lockData},{data:payHistory}]=await Promise.all([
-    sb.from('leave_balances').select('employee_id,used_days').eq('leave_type','LOP').eq('year',curYear),
+    polLop(curYear,curMonth),
     sb.from('payroll').select('locked,locked_at').eq('month',curMonth).eq('year',curYear).limit(1),
     sb.from('payroll').select('month,year,locked,processed_at').order('year',{ascending:false}).order('month',{ascending:false}).limit(24),
   ]);
@@ -993,7 +993,7 @@ async function renderPayroll(){
 }
 
 async function viewMonthPayroll(month,year){
-  const {data:lopData}=await sb.from('leave_balances').select('employee_id,used_days').eq('leave_type','LOP').eq('year',year);
+  const {data:lopData}=await polLop(year,month);
   const lopMap={};(lopData||[]).forEach(l=>lopMap[l.employee_id]=l.used_days||0);
   const activeEmps=employees.filter(e=>['active','on-leave','probation'].includes(e.status));
   const monthName=new Date(year,month-1).toLocaleString('default',{month:'long'});
@@ -1026,13 +1026,14 @@ function runPayroll(){
     const {data:existing}=await sb.from('payroll').select('locked').eq('month',month).eq('year',year).limit(1);
     if(existing&&existing.length&&existing[0].locked){toast('Payroll for this month is locked and cannot be reprocessed.','wa');return;}
     // Fetch LOP balances fresh for accuracy
-    const {data:lopData}=await sb.from('leave_balances').select('employee_id,used_days').eq('leave_type','LOP').eq('year',year);
+    const {data:lopData}=await polLop(year,month);
     const lopMap={};(lopData||[]).forEach(l=>lopMap[l.employee_id]=l.used_days||0);
+    const dbl=await polDouble(year,month);
     const rows=employees.filter(e=>['active','on-leave','probation'].includes(e.status)).map(e=>{
       const sal=e.gross_salary||0;
       const lopDays=lopMap[e.id]||0;
       const lopDed=lopDays*Math.round(sal/26);
-      return {employee_id:e.id,month,year,gross_salary:sal,lop_days:lopDays,lop_deduction:lopDed,net_pay:sal-lopDed,status:'processed',processed_at:now.toISOString()};
+      return {employee_id:e.id,month,year,gross_salary:sal,lop_days:lopDays,lop_deduction:lopDed,double_pay_amount:(dbl[e.id]||0)*Math.round(sal/26),net_pay:sal-lopDed,status:'processed',processed_at:now.toISOString()};
     });
     const {error}=await sb.from('payroll').upsert(rows,{onConflict:'employee_id,month,year'});
     if(error){toast('Error: '+error.message,'er');return;}
@@ -1052,7 +1053,7 @@ async function lockPayroll(){
 }
 
 async function runYearEndRollover(){
-  confirm2('Year-End Rollover?','This will reset CL and SL for the new year, and carry forward unused Comp Off (up to 5 days) for all active employees.',async()=>{
+  confirm2('Year-End Rollover?','This will set up casual, sick and annual leave for the new year (unused annual leave carries forward, up to 24 days), and carry forward unused Comp Off (up to 5 days) for all active employees.',async()=>{
     const {data,error}=await sb.rpc('year_end_rollover');
     if(error){toast('Error: '+error.message,'er');return;}
     toast(`Year-end rollover complete! ${data.employees_processed} employees processed for ${data.new_year}.`,'ok');
@@ -1062,8 +1063,7 @@ async function runYearEndRollover(){
 async function viewPayslip(empId){
   const e=employees.find(x=>x.id===empId);if(!e)return;
   const now=new Date();
-  const {data:lopBal}=await sb.from('leave_balances').select('used_days').eq('employee_id',empId).eq('leave_type','LOP').eq('year',now.getFullYear()).maybeSingle();
-  const lopDays=lopBal?.used_days||0;
+  const lopDays=await polLopOne(now.getFullYear(),now.getMonth()+1,empId);
   const sal=e.gross_salary||0;
   const perDay=Math.round(sal/26);
   const lopDed=lopDays*perDay;
@@ -1248,8 +1248,8 @@ async function approveIncentive(id){
 
 // ─── HOLIDAYS ───
 async function renderHolidays(){
-  const compulsory=holidays.filter(h=>h.type!=='Optional');
-  const optional=holidays.filter(h=>h.type==='Optional');
+  const compulsory=polYear(holidays).filter(h=>h.type!=='Optional');
+  const optional=polYear(holidays).filter(h=>h.type==='Optional');
   document.getElementById('ct').innerHTML=`
   <div class="ph"><div><h2>Holiday Calendar</h2><p>Update dates each year for lunar/variable holidays</p></div>
     <button class="btn bp" onclick="openAddHoliday()"><i class="fas fa-plus"></i> Add Holiday</button></div>
@@ -1278,7 +1278,7 @@ async function renderHolidays(){
           <button class="btn bd2 bsm bic del-hol-btn" data-id="${h.id}" data-name="${h.name.replace(/"/g,'&quot;')}" title="Delete"><i class="fas fa-trash"></i></button>
         </div>
       </div>`).join('')}
-      <div style="margin-top:14px;font-size:12px;font-weight:700;color:var(--tm);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px">Optional Holidays — Employee picks any 4 of 5</div>
+      <div style="margin-top:14px;font-size:12px;font-weight:700;color:var(--tm);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px">Optional Holidays — ${polPick()}</div>
       ${optional.map(h=>`
       <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--bd)">
         <div style="text-align:center;min-width:40px;background:var(--wal);border-radius:7px;padding:4px">
@@ -1886,7 +1886,7 @@ async function downloadPayslipExcel(){
   const year=now.getFullYear();
   const monthName=now.toLocaleString('default',{month:'long'});
   // Fetch LOP balances for all employees
-  const {data:lopData}=await sb.from('leave_balances').select('employee_id,used_days').eq('leave_type','LOP').eq('year',year);
+  const {data:lopData}=await polLop(year,month);
   const lopMap={};(lopData||[]).forEach(l=>lopMap[l.employee_id]=l.used_days||0);
   const rows=[['Employee Code','Name','Department','Designation','Bank Name','Account Number','PF Number','UAN','Gross Salary','Basic (50%)','HRA (20%)','Special Allowance (20%)','Transport (10%)','LOP Days','LOP Deduction','Net Pay']];
   employees.filter(e=>e.status==='active').forEach(e=>{
@@ -2102,5 +2102,5 @@ window.addEventListener('resize',setAppHeight);
 window.addEventListener('orientationchange',function(){setTimeout(setAppHeight,100);});
 setAppHeight();
 </script>
-</body>
+<script src="policy.js"></script></body>
 </html>

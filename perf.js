@@ -251,7 +251,7 @@ async function listView(tab){
   sc.tab=tab;const me=C.me();
   $('ct').innerHTML='<div class="loading"><i class="fas fa-spinner fa-spin"></i> Loading…</div>';
   if(tab==='me'){sc.view=()=>listView('me');return detail(me.id,false,true);}
-  let q=C.sb.from('employees').select(EMP_COLS).in('status',['active','probation','on-leave']).order('first_name');
+  let q=C.sb.from('employee_directory').select(EMP_COLS).in('status',['active','probation','on-leave']).order('first_name');
   if(!C.isAdmin)q=q.eq('manager_id',me.id);else q=q.neq('role','admin');
   const {data:emps,error}=await q;
   if(error){$('ct').innerHTML=`<div class="empty">${esc(error.message)}</div>`;return;}
@@ -281,7 +281,7 @@ PF.exportCsv=function(){
 async function detail(id,fromList,tabMe,back){
   const me=C.me();
   $('ct').innerHTML='<div class="loading"><i class="fas fa-spinner fa-spin"></i> Loading…</div>';
-  const {data:emp}=await C.sb.from('employees').select(EMP_COLS).eq('id',id).single();
+  const {data:emp}=await C.sb.from('employee_directory').select(EMP_COLS).eq('id',id).single();
   if(!emp){$('ct').innerHTML='<div class="empty">Employee not found</div>';return;}
   const D=await loadData([id],sc.y,sc.m);
   if(D.err){$('ct').innerHTML=`<div class="empty"><i class="fas fa-database"></i><div>Scorecard tables not found. Run <b>patch-activity-scorecard.sql</b> in Supabase SQL Editor first.</div></div>`;return;}
