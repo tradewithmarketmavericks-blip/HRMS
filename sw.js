@@ -1,6 +1,6 @@
 // Market Mavericks HRMS — Service Worker v7
 // This version aggressively clears old caches and forces update
-const CACHE = 'mm-hrms-v10';
+const CACHE = 'mm-hrms-v11';
 
 self.addEventListener('install', e => {
   console.log('[SW] Installing v10');

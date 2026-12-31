@@ -138,7 +138,7 @@
       lots.filter(function (x) { return x.from < days[i] && days[i] <= x.to && x.left > 0; })
         .sort(function (a, b) { return a.to < b.to ? -1 : 1; })
         .forEach(function (x) { var u = Math.min(need, x.left); x.left -= u; need -= u; });
-      if (need > 0) return 'No comp off can be used on ' + nice(days[i]) + ': a comp off is taken within 30 days of the holiday worked.';
+      if (need > 0) return 'No comp off can be used on ' + nice(days[i]) + ': a comp off is taken within 30 days of the day worked.';
     }
     return '';
   }
@@ -190,7 +190,7 @@
   HINT[CASUAL] = 'Apply at least 1 day ahead, except in an emergency. 1 day is credited each month.';
   HINT[SICK] = 'Tell your manager as early as you can. A medical certificate is needed for more than 2 days in a row.';
   HINT[ANNUAL] = "Opens after 12 months of service. Apply at least 2 weeks ahead.";
-  HINT[COMP] = 'Take a comp off within 30 days of the holiday you worked.';
+  HINT[COMP] = 'Take a comp off within 30 days of the holiday or weekly off you worked.';
   if (typeof window.openLeaveModal === 'function') {
     window.openLeaveModal = function (type) {
       type = type || CASUAL;
@@ -367,12 +367,15 @@
   // ── staff page: holiday worked, or a holiday that fell on the weekly off ──
   if (typeof window.openHolidayWorkModal === 'function') {
     window.openHolidayWorkModal = function () {
-      var past = holidays.filter(function (h) { return h.date <= today() && window.polDayOff(h); }).reverse();
-      if (!past.length) { toast('No holidays found to report work on.', 'wa'); return; }
+      var past = holidays.filter(function (h) { return h.date <= today() && window.polDayOff(h) && (yr(today()) < FIRST || yr(h.date) >= FIRST); }).reverse();
+      // weekly offs worked this month (clocked in, or corrected) that have no request yet
+      var worked = myAttendance.filter(function (a) { return a.check_in && day(a.date).getDay() === (me.weekly_off_day == null ? 0 : me.weekly_off_day) && !myHolidayWork.some(function (w) { return w.holiday_date === a.date; }); });
+      if (!past.length && !worked.length) { toast('No holidays or weekly offs found to report work on.', 'wa'); return; }
       document.getElementById('md').innerHTML =
         '<div class="mh"><span class="mt">Report Holiday Work</span><button class="xb" onclick="closeMo()"><i class="fas fa-times"></i></button></div><div class="mb2">' +
-        '<div style="background:var(--wal);color:#92400E;border-radius:8px;padding:11px;font-size:12px;margin-bottom:16px"><i class="fas fa-info-circle"></i> Your manager must ask or approve before you work on a holiday. You get a <strong>comp off</strong>, taken within 30 days, or <strong>double pay</strong> (fixed holidays only). If a fixed holiday fell on your weekly off, ask for another day off here.</div>' +
-        '<div class="fr f1"><div><label class="lbl" for="hw-hol">Holiday</label><select class="i" id="hw-hol"><option value="">Select holiday…</option>' + past.map(function (h) {
+        '<div style="background:var(--wal);color:#92400E;border-radius:8px;padding:11px;font-size:12px;margin-bottom:16px"><i class="fas fa-info-circle"></i> Your manager must ask or approve before you work on a holiday. You get a <strong>comp off</strong>, taken within 30 days, or <strong>double pay</strong> (fixed holidays only). Work on your weekly off earns a comp off. If a fixed holiday fell on your weekly off, ask for another day off here.</div>' +
+        '<div class="fr f1"><div><label class="lbl" for="hw-hol">Day</label><select class="i" id="hw-hol" onchange="polHw()"><option value="">Select the day…</option>' + worked.map(function (a) {
+          return '<option value="off:' + esc(a.date) + '">Weekly off (' + esc(nice(a.date)) + ')</option>'; }).join('') + past.map(function (h) {
           return '<option value="' + esc(h.id) + '">' + esc(h.name) + ' (' + esc(nice(h.date)) + ')</option>'; }).join('') + '</select></div></div>' +
         '<div class="fr f1"><div><label class="lbl" for="hw-hrs">What happened</label><select class="i" id="hw-hrs" onchange="polHw()"><option value="8">I worked a full day (8 hours)</option><option value="4">I worked a half day (4 hours)</option><option value="0">It fell on my weekly off</option></select></div></div>' +
         '<div class="fr f1" id="hw-pref-box"><div><label class="lbl" for="hw-pref">Preferred Benefit</label><select class="i" id="hw-pref"><option value="comp_off">Comp off</option><option value="double_pay">Double pay (2x)</option></select></div></div>' +
@@ -380,11 +383,14 @@
         '<div class="mf"><button class="btn bo" onclick="closeMo()">Cancel</button><button class="btn bp" id="submit-hw-btn" onclick="submitHolidayWork()"><i class="fas fa-paper-plane"></i> Submit Request</button></div>';
       document.getElementById('mo').classList.add('op');
     };
-    window.polHw = function () { document.getElementById('hw-pref-box').style.display = v('hw-hrs') === '0' ? 'none' : ''; };
+    window.polHw = function () { document.getElementById('hw-pref-box').style.display = v('hw-hrs') === '0' || v('hw-hol').indexOf('off:') === 0 ? 'none' : ''; };
     window.submitHolidayWork = async function () {
-      var h = holidays.find(function (x) { return x.id === v('hw-hol'); }), hours = num(v('hw-hrs')), pref = hours ? v('hw-pref') : 'comp_off';
-      if (!h) { toast('Select a holiday', 'wa'); return; }
-      if (myHolidayWork.some(function (w) { return w.holiday_id === h.id || w.holiday_date === h.date; })) { toast('You have already sent a request for this holiday', 'wa'); return; }
+      var pick = v('hw-hol'), off = pick.indexOf('off:') === 0 ? pick.slice(4) : '';
+      var h = off ? { id: null, date: off, name: 'your weekly off day' } : holidays.find(function (x) { return x.id === pick; });
+      var hours = num(v('hw-hrs')), pref = hours && !off ? v('hw-pref') : 'comp_off';
+      if (!h) { toast('Select the day', 'wa'); return; }
+      if (off && !hours) { toast('Choose how long you worked', 'wa'); return; }
+      if (myHolidayWork.some(function (w) { return (h.id && w.holiday_id === h.id) || w.holiday_date === h.date; })) { toast('You have already sent a request for this holiday', 'wa'); return; }
       if (!hours && day(h.date).getDay() !== (me.weekly_off_day == null ? 0 : me.weekly_off_day)) { toast('This holiday was not on your weekly off', 'wa'); return; }
       if (pref === 'double_pay' && h.type === 'Optional' && yr(h.date) >= FIRST) { toast('Double pay is only for fixed holidays', 'wa'); return; }
       setBtnLoad('submit-hw-btn', true, 'Submitting…');
